@@ -1,23 +1,32 @@
 package net.azisaba.itemFinder.util
 
-import org.bukkit.ChatColor
+import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import org.bukkit.Material
 import org.bukkit.inventory.ItemStack
 
 data class ItemData(
     val amount: Long,
     val type: Material,
-    val displayName: String?,
+    val displayName: String,
 ) {
     constructor(stack: ItemStack) : this(stack, stack.amount.toLong())
 
     constructor(stack: ItemStack, amount: Long) : this(
         amount,
         stack.type,
-        if (stack.itemMeta?.hasDisplayName() == true) stack.itemMeta?.displayName else null
+        LegacyComponentSerializer.legacySection().serialize(stack.let {
+            if (it.amount > 99) {
+                it.clone().apply {
+                    this.amount = 1
+                }
+            } else {
+                it
+            }
+        }.effectiveName())
     )
 
-    val displayNameWithoutColor = displayName?.let { ChatColor.stripColor(it) }
+    val displayNameWithoutColor = PlainTextComponentSerializer.plainText().serialize(LegacyComponentSerializer.legacySection().deserialize(displayName))
 
     fun isSimilar(another: ItemData) = type == another.type && another.displayName == displayName
 
@@ -26,7 +35,7 @@ data class ItemData(
     /**
      * Converts the ItemData to array of amount, type, name (without color), name (with color)
      */
-    fun toStringArray() = arrayOf(amount.toString(), type.name, displayNameWithoutColor.toString(), displayName.toString())
+    fun toStringArray() = arrayOf(amount.toString(), type.name, displayNameWithoutColor, displayName)
 }
 
 fun MutableList<ItemData>.merge(itemData: ItemData) {
@@ -46,8 +55,8 @@ fun List<ItemData>.toCsv(): CsvBuilder {
         builder.add(
             data.amount.toString(),
             data.type.name,
-            data.displayNameWithoutColor.toString(),
-            data.displayName.toString(),
+            data.displayNameWithoutColor,
+            data.displayName,
         )
     }
     return builder

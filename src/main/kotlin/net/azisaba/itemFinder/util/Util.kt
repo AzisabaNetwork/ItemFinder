@@ -1,147 +1,53 @@
 package net.azisaba.itemFinder.util
 
+import io.papermc.paper.adventure.PaperAdventure
 import net.azisaba.itemFinder.ItemFinder
-import net.azisaba.itemFinder.util.Util.check
-import net.md_5.bungee.api.chat.ClickEvent
-import net.md_5.bungee.api.chat.HoverEvent
-import net.md_5.bungee.api.chat.TextComponent
+import net.kyori.adventure.text.event.HoverEvent
 import org.bukkit.Bukkit
 import org.bukkit.ChunkSnapshot
+import org.bukkit.Material
 import org.bukkit.block.BlockState
 import org.bukkit.block.Chest
 import org.bukkit.block.DoubleChest
+import org.bukkit.craftbukkit.inventory.CraftItemStack
 import org.bukkit.inventory.DoubleChestInventory
 import org.bukkit.inventory.Inventory
 import org.bukkit.inventory.InventoryHolder
 import org.bukkit.inventory.ItemStack
 import org.bukkit.inventory.meta.BlockStateMeta
-import util.promise.rewrite.Promise
-import util.reflect.Reflect
 import java.time.LocalDateTime
 import java.util.Base64
 import java.util.Locale
 import java.util.TimeZone
+import java.util.concurrent.CompletableFuture
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.roundToInt
 
 object Util {
-    private val serverVersion =
-        when (Bukkit.getBukkitVersion()) {
-            "1.21.11-R0.1-SNAPSHOT" -> {
-                "v1_21_R1"
-            }
-
-            else -> {
-                Bukkit
-                    .getBukkitVersion()
-                    .split("-")[0]
-                    .replace(".", "_")
-                    .let { "v$it" }
-            }
-        }
-
-    val is1_17 =
-        try {
-            Class.forName("net.minecraft.server.$serverVersion.Packet")
-            false
-        } catch (ex: ClassNotFoundException) {
-            true
-        }
-
-    private fun ItemStack.toNMS(): Any =
-        Class
-            .forName("org.bukkit.craftbukkit.$serverVersion.inventory.CraftItemStack")
-            .getMethod("asNMSCopy", ItemStack::class.java)
-            .invoke(null, this)
-
-    private fun n(
-        pre_1_17: String,
-        after_1_17: String,
-    ) = if (is1_17) after_1_17 else pre_1_17
-
-    private fun getNMSClass(clazz: NMSClass): Class<*> =
-        Class.forName(
-            when (clazz) {
-                NMSClass.NBTTagCompound -> n("net.minecraft.server.$serverVersion.NBTTagCompound", "net.minecraft.nbt.NBTTagCompound")
-                NMSClass.IRegistry -> n("net.minecraft.server.$serverVersion.IRegistry", "net.minecraft.core.IRegistry")
-                NMSClass.RegistryBlocks -> n("net.minecraft.server.$serverVersion.RegistryBlocks", "net.minecraft.core.RegistryBlocks")
-            },
-        )
-
-    enum class NMSClass {
-        NBTTagCompound,
-        IRegistry,
-        RegistryBlocks,
-    }
-
-    private fun Any.reflect() = Reflect.on(this)
+    private fun ItemStack.toNMS() = (this as CraftItemStack).handle
 
     fun ItemStack.toHoverEvent() =
-        HoverEvent(
-            HoverEvent.Action.SHOW_ITEM,
-            arrayOf(
-                TextComponent(
-                    this
-                        .clone()
-                        .apply { amount = 1 }
-                        .toNMS()
-                        .reflect()
-                        .call<Any>("save", getNMSClass(NMSClass.NBTTagCompound).newInstance())
-                        .get()
-                        .toString(),
-                ),
-            ),
+        HoverEvent.showItem(this.type, this.amount.coerceAtMost(99), PaperAdventure.asAdventure(this.toNMS().componentsPatch))
+
+    fun <R> (() -> R).runOnMain(): CompletableFuture<R> {
+        if (Bukkit.isPrimaryThread()) return CompletableFuture.completedFuture(this())
+        val future = CompletableFuture<R>()
+        Bukkit.getScheduler().runTask(
+            ItemFinder.instance,
+            Runnable {
+                future.complete(this())
+            }
         )
-
-    fun ItemStack.toClickEvent(name: String = "@s") =
-        ClickEvent(
-            ClickEvent.Action.RUN_COMMAND,
-            "/itemfinder give ${"$name ${getMinecraftId()}${getTagAsString()} 1".encodeBase64()}",
-        )
-
-    fun ItemStack.toGiveCommand(name: String = "@s") = "/minecraft:give $name ${getMinecraftId()}${getTagAsString()} 1"
-
-    fun ItemStack.getMinecraftId(): String {
-        val itemField = getNMSClass(NMSClass.IRegistry).getField("ITEM").get(null)
-        return getNMSClass(NMSClass.RegistryBlocks)
-            .getMethod("getKey", Object::class.java)
-            .invoke(
-                itemField,
-                this
-                    .toNMS()
-                    .reflect()
-                    .call<Any>("getItem")
-                    .get(),
-            ).toString()
-    }
-
-    fun ItemStack.getTagAsString(): String =
-        this
-            .toNMS()
-            .reflect()
-            .call<Any>("getTag")
-            .get()
-            .let { it?.toString() ?: "" }
-
-    fun <R> (() -> R).runOnMain(): Promise<R> {
-        if (Bukkit.isPrimaryThread()) return Promise.resolve(this())
-        return Promise.create { context ->
-            Bukkit.getScheduler().runTask(
-                ItemFinder.instance,
-                Runnable {
-                    context.resolve(this())
-                },
-            )
-        }
+        return future
     }
 
     fun ChunkSnapshot.getBlockState(
         x: Int,
         y: Int,
         z: Int,
-    ): Promise<BlockState?> {
-        val world = Bukkit.getWorld(this.worldName) ?: return Promise.resolve(null)
+    ): CompletableFuture<BlockState?> {
+        val world = Bukkit.getWorld(this.worldName) ?: return CompletableFuture.completedFuture(null)
         return { world.getBlockAt(this.x * 16 + x, y, this.z * 16 + z).state }.runOnMain()
     }
 
@@ -155,7 +61,7 @@ object Util {
 
     fun InventoryHolder.check(): Map<ItemStack, Int> {
         val inventory = this.inventory
-        val holder = { inventory.holder }.runOnMain().complete()
+        val holder = { inventory.holder }.runOnMain().join()
         if (this is Chest && inventory is DoubleChestInventory && holder is DoubleChest) {
             if ((holder.leftSide as? Chest)?.location == this.location) {
                 return inventory.leftSide.check()
@@ -170,7 +76,7 @@ object Util {
     fun Inventory.check(): Map<ItemStack, Int> =
         { this.contents }
             .runOnMain()
-            .complete()
+            .join()
             .filterNotNull()
             .asIterable()
             .check()
@@ -187,7 +93,7 @@ object Util {
     }
 
     fun ItemStack?.check(): Map<ItemStack, Int> {
-        if (this == null) return emptyMap()
+        if (this == null || this.type == Material.AIR) return emptyMap()
         val map = mutableMapOf<ItemStack, Int>()
         map.merge(this.clone().apply { amount = 1 }, this.amount, Integer::sum)
         this.itemMeta?.let {

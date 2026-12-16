@@ -6,28 +6,33 @@ import com.sk89q.worldedit.bukkit.BukkitAdapter
 import net.azisaba.itemFinder.listener.ScanChunkListener
 import net.azisaba.itemFinder.listener.ScanPlayerListener
 import net.azisaba.itemFinder.util.*
-import net.azisaba.itemFinder.util.Util.or
 import net.azisaba.itemFinder.util.Util.split
 import net.azisaba.itemFinder.util.Util.toHoverEvent
 import net.azisaba.itemFinder.util.Util.wellRound
-import net.md_5.bungee.api.chat.ClickEvent
-import net.md_5.bungee.api.chat.HoverEvent
-import net.md_5.bungee.api.chat.TextComponent
+import net.kyori.adventure.text.Component
+import net.kyori.adventure.text.event.ClickEvent
+import net.kyori.adventure.text.event.HoverEvent
+import net.kyori.adventure.text.format.NamedTextColor
+import net.kyori.adventure.text.format.TextDecoration
 import net.minecraft.world.level.ChunkPos
 import net.minecraft.world.level.chunk.storage.RegionFileStorage
+import net.minecraft.world.level.chunk.storage.RegionStorageInfo
 import org.bukkit.Bukkit
 import org.bukkit.ChatColor
 import org.bukkit.command.Command
 import org.bukkit.command.CommandSender
 import org.bukkit.command.TabExecutor
+import org.bukkit.craftbukkit.CraftWorld
 import org.bukkit.entity.Player
 import org.bukkit.inventory.ItemStack
 import xyz.acrylicstyle.storageBox.utils.StorageBox
 import java.io.File
+import java.nio.file.Path
 import java.util.*
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.jvm.java
 import kotlin.math.max
 
 object ItemFinderCommand : TabExecutor {
@@ -113,10 +118,10 @@ object ItemFinderCommand : TabExecutor {
                         .clone()
                         .apply { this.amount = amount },
                 )
-                val text = TextComponent("探す対象のアイテムを追加しました。")
-                text.color = net.md_5.bungee.api.ChatColor.GREEN
-                text.hoverEvent = sender.inventory.itemInMainHand.toHoverEvent()
-                sender.spigot().sendMessage(text)
+                sender.sendMessage(
+                    Component.text("探す対象のアイテムを追加しました: ", NamedTextColor.GREEN)
+                        .append(sender.inventory.itemInMainHand.clone().apply { this.amount = this.amount.coerceAtMost(99) }.displayName())
+                )
             }
 
             "remove" -> {
@@ -129,10 +134,10 @@ object ItemFinderCommand : TabExecutor {
                     return true
                 }
                 ItemFinder.itemsToFind.removeIf { it.isSimilar(sender.inventory.itemInMainHand) }
-                val text = TextComponent("探す対象のアイテムを削除しました。")
-                text.color = net.md_5.bungee.api.ChatColor.GREEN
-                text.hoverEvent = sender.inventory.itemInMainHand.toHoverEvent()
-                sender.spigot().sendMessage(text)
+                sender.sendMessage(
+                    Component.text("探す対象のアイテムを削除しました: ", NamedTextColor.GREEN)
+                        .append(sender.inventory.itemInMainHand.clone().apply { this.amount = this.amount.coerceAtMost(99) }.displayName())
+                )
             }
 
             "removeall" -> {
@@ -425,7 +430,6 @@ object ItemFinderCommand : TabExecutor {
 
             "scan-region" -> {
                 val player = sender as Player
-                val worldName = player.world.name
                 val chunkX = player.location.chunk.x
                 val chunkZ = player.location.chunk.z
                 Bukkit.getScheduler().runTaskAsynchronously(
@@ -440,7 +444,7 @@ object ItemFinderCommand : TabExecutor {
                                 val nbt =
                                     cache.read(ChunkPos(chunkX, chunkZ))
                                         ?: return@Runnable player.sendMessage("${ChatColor.RED}Failed to load chunk")
-                                ScanChunkListener.checkChunk(worldName, nbt, sender) { item, amount, _ ->
+                                ScanChunkListener.checkChunk(player.world, nbt, sender) { item, amount, _ ->
                                     getCompareResult(item, amount) {}
                                 }
                             }
@@ -489,27 +493,28 @@ object ItemFinderCommand : TabExecutor {
                                 .split(Runtime.getRuntime().availableProcessors())
                                 .map split@{ list ->
                                     ScanChunkListener.chunkScannerExecutor.submit {
+                                        val levelId = (player.world as CraftWorld).handle.levelStorageAccess.levelId
+                                        val dimension = (player.world as CraftWorld).handle.dimension()
                                         RegionFileStorage::class.java
-                                            .getDeclaredConstructor(File::class.java)
+                                            .getDeclaredConstructor(RegionStorageInfo::class.java, Path::class.java, Boolean::class.java)
                                             .apply { isAccessible = true }
-                                            .newInstance(regionContainer)
+                                            .newInstance(RegionStorageInfo(levelId, dimension, "chunk"), regionContainer.toPath(), false)
                                             .use { cache ->
                                                 list.forEach { pair ->
                                                     if (Thread.currentThread().isInterrupted) {
                                                         return@forEach
                                                     }
                                                     try {
-                                                        val nbt =
+                                                        val root =
                                                             cache.read(ChunkPos(pair.x, pair.z))
                                                                 ?: return@forEach ignoredChunks.set(ignoredChunks.get() + 1)
-                                                        val root = nbt.getCompound("Level").get()
-                                                        if (root.getList("TileEntities").isEmpty) {
+                                                        if (root.getList("block_entities").isEmpty) {
                                                             ignoredChunks.incrementAndGet()
                                                             return@forEach
                                                         }
                                                         ScanChunkListener.checkChunk(
-                                                            worldName,
-                                                            nbt,
+                                                            player.world,
+                                                            root,
                                                             sender,
                                                         ) { item, amount, location ->
                                                             var itemData = ItemData(item, amount.toLong())
@@ -582,13 +587,15 @@ object ItemFinderCommand : TabExecutor {
                 sender.sendMessage("${ChatColor.GOLD}スキャン対象のアイテム ($page):")
                 ItemFinder.itemsToFind.forEachIndexed { index, itemStack ->
                     if (index in minIndex until maxIndex) {
-                        val text =
-                            TextComponent(
-                                "${ChatColor.GOLD}[${ChatColor.WHITE}${itemStack.itemMeta?.displayName or itemStack.type.name}${ChatColor.GOLD}]${ChatColor.YELLOW}x${itemStack.amount}",
-                            )
-                        text.hoverEvent = itemStack.toHoverEvent()
-                        if (sender is Player) text.clickEvent = ClickEvent(ClickEvent.Action.RUN_COMMAND, "/itemfinder give $index")
-                        sender.spigot().sendMessage(text)
+                        sender.sendMessage(
+                            Component.empty()
+                                .append(Component.text("[", NamedTextColor.GOLD))
+                                .append(itemStack.displayName())
+                                .append(Component.text("]", NamedTextColor.GOLD))
+                                .append(Component.text("x${itemStack.amount}", NamedTextColor.YELLOW))
+                                .hoverEvent(itemStack.toHoverEvent())
+                                .clickEvent(ClickEvent.runCommand("/itemfinder give $index"))
+                        )
                     }
                 }
             }
@@ -636,16 +643,12 @@ object ItemFinderCommand : TabExecutor {
         File(resultsDir, "$time-matched.csv").writeText(matchedCsv.build())
         if (locations != null) File(resultsDir, "$time-locations.csv").writeText(locations.build())
         if (matchedCsv.bodySize() <= 100) {
-            val text = TextComponent("CSV形式でコピー")
-            text.color = ChatColor.AQUA.asBungee()
-            text.isUnderlined = true
-            text.clickEvent = ClickEvent(ClickEvent.Action.COPY_TO_CLIPBOARD, (locations ?: matchedCsv).build())
-            text.hoverEvent =
-                HoverEvent(
-                    HoverEvent.Action.SHOW_TEXT,
-                    TextComponent.fromLegacyText("クリックでコピー"),
-                )
-            sender.spigot().sendMessage(text)
+            sender.sendMessage(
+                Component.text("CSV形式でコピー", NamedTextColor.AQUA)
+                    .decorate(TextDecoration.UNDERLINED)
+                    .clickEvent(ClickEvent.copyToClipboard((locations ?: matchedCsv).build()))
+                    .hoverEvent(HoverEvent.showText(Component.text("クリックでコピー")))
+            )
         }
         if (locations == null) {
             sender.sendMessage("${ChatColor.GREEN}$time-all.csv, $time-matched.csvに保存されました。")

@@ -5,7 +5,7 @@ plugins {
 }
 
 group = "net.azisaba"
-version = "2.1.2"
+version = "3.0.0"
 
 val jvmVersion = 21
 
@@ -23,6 +23,7 @@ repositories {
     mavenLocal()
     mavenCentral()
     maven("https://repo.papermc.io/repository/maven-public/")
+    maven { url = uri("https://maven.azisaba.net/releases/") }
     maven { url = uri("https://repo.azisaba.net/repository/maven-public/") }
     maven { url = uri("https://repo.acrylicstyle.xyz/repository/maven-public/") }
     maven { url = uri("https://maven.enginehub.org/repo/") }
@@ -36,7 +37,7 @@ dependencies {
     compileOnly("com.sk89q.worldedit:worldedit-bukkit:7.1.0") {
         exclude("org.bukkit", "bukkit")
     }
-    compileOnly("xyz.acrylicstyle:StorageBox:1.6.3+1.21.11")
+    compileOnly("xyz.acrylicstyle:StorageBox:1.8.2")
 }
 
 tasks {
@@ -69,5 +70,9 @@ tasks {
 
     compileJava {
         options.encoding = "UTF-8"
+    }
+
+    build {
+        dependsOn(shadowJar)
     }
 }

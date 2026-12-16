@@ -23,7 +23,6 @@ class ItemFinder : JavaPlugin() {
         File(dataFolder, "results").mkdirs()
         Class.forName("net.azisaba.itemFinder.libs.kotlin.collections.MapsKt")
         Class.forName("net.azisaba.itemFinder.libs.kotlin.collections.ArraysKt")
-        logger.info("Is 1.17: ${Util.is1_17}")
         server.getPluginCommand("itemfinder")!!.setExecutor(ItemFinderCommand)
         server.getPluginCommand("itemfinder")!!.tabCompleter = ItemFinderCommand
         server.pluginManager.registerEvents(ScanChunkListener, this)

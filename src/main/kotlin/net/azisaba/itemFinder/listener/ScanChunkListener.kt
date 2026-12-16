@@ -3,24 +3,23 @@ package net.azisaba.itemFinder.listener
 import net.azisaba.itemFinder.ItemFinder
 import net.azisaba.itemFinder.util.Util.check
 import net.azisaba.itemFinder.util.Util.getBlockState
-import net.azisaba.itemFinder.util.Util.or
 import net.azisaba.itemFinder.util.Util.runOnMain
-import net.azisaba.itemFinder.util.Util.toHoverEvent
-import net.md_5.bungee.api.chat.ClickEvent
-import net.md_5.bungee.api.chat.HoverEvent
-import net.md_5.bungee.api.chat.TextComponent
+import net.kyori.adventure.text.Component
+import net.kyori.adventure.text.event.ClickEvent
+import net.kyori.adventure.text.event.HoverEvent
+import net.kyori.adventure.text.format.NamedTextColor
 import net.minecraft.core.NonNullList
 import net.minecraft.nbt.CompoundTag
 import net.minecraft.util.ProblemReporter
 import net.minecraft.world.ContainerHelper
-import net.minecraft.world.level.storage.TagValueOutput
-import net.minecraft.world.level.storage.ValueOutput
+import net.minecraft.world.level.storage.TagValueInput
 import org.bukkit.Bukkit
-import org.bukkit.ChatColor
 import org.bukkit.Chunk
 import org.bukkit.ChunkSnapshot
 import org.bukkit.Location
+import org.bukkit.World
 import org.bukkit.command.CommandSender
+import org.bukkit.craftbukkit.CraftWorld
 import org.bukkit.craftbukkit.inventory.CraftItemStack
 import org.bukkit.entity.EntityType
 import org.bukkit.entity.ItemFrame
@@ -94,20 +93,23 @@ object ScanChunkListener : Listener {
                             val y = loc.blockY
                             val z = loc.blockZ
                             val text =
-                                TextComponent(
-                                    "${ChatColor.GOLD}[${ChatColor.WHITE}${item.itemMeta?.displayName or item.type.name}${ChatColor.GOLD}]${ChatColor.YELLOW}x$amount ${ChatColor.GOLD}が以下の座標から見つかりました:",
-                                )
-                            text.hoverEvent = item.toHoverEvent()
+                                Component.empty()
+                                    .append(Component.text("[", NamedTextColor.GOLD))
+                                    .append(item.displayName())
+                                    .append(Component.text("]", NamedTextColor.GOLD))
+                                    .append(Component.text("x$amount ", NamedTextColor.GOLD))
+                                    .append(Component.text("が以下の座標から見つかりました:", NamedTextColor.GOLD))
                             val posText =
-                                TextComponent(
-                                    "  ${ChatColor.GREEN}X: ${ChatColor.GOLD}$x, ${ChatColor.GREEN}Y: ${ChatColor.GOLD}$y, ${ChatColor.GREEN}Z: ${ChatColor.GOLD}$z",
-                                )
-                            posText.hoverEvent =
-                                HoverEvent(HoverEvent.Action.SHOW_TEXT, TextComponent.fromLegacyText("クリックでテレポート"))
-                            posText.clickEvent =
-                                ClickEvent(ClickEvent.Action.RUN_COMMAND, "/tppos $x $y $z 0 0 ${chunk.world.name}")
-                            text.addExtra(posText)
-                            notify(sender, text)
+                                Component.empty()
+                                    .append(Component.text("X: ", NamedTextColor.GREEN))
+                                    .append(Component.text(x, NamedTextColor.GOLD))
+                                    .append(Component.text(", Y: ", NamedTextColor.GREEN))
+                                    .append(Component.text(y, NamedTextColor.GOLD))
+                                    .append(Component.text(", Z: ", NamedTextColor.GREEN))
+                                    .append(Component.text(z, NamedTextColor.GOLD))
+                                    .hoverEvent(HoverEvent.showText(Component.text("クリックでテレポート")))
+                                    .clickEvent(ClickEvent.runCommand("/tppos $x $y $z 0 0 ${chunk.world.name}"))
+                            notify(sender, text, posText)
                         }
                     }
                 }
@@ -120,10 +122,10 @@ object ScanChunkListener : Listener {
                 val snapshot = chunk.getChunkSnapshot(true, false, false)
                 if (!wasLoaded) chunk.unload()
                 snapshot
-            }.runOnMain().complete()
+            }.runOnMain().join()
         return chunkScannerExecutor.submit {
             try {
-                { checkChunk(snapshot, sender, predicate) }.runOnMain().complete()
+                { checkChunk(snapshot, sender, predicate) }.runOnMain().join()
                 andThen()
             } catch (e: Exception) {
                 ItemFinder.instance.logger.warning("Could not check chunk ${chunk.x to chunk.z}")
@@ -157,7 +159,7 @@ object ScanChunkListener : Listener {
                     ) {
                         continue
                     }
-                    val state = snapshot.getBlockState(x, y, z).complete()
+                    val state = snapshot.getBlockState(x, y, z).join()
                     if (state !is InventoryHolder) continue
                     state.check().forEach { (item, origAmount) ->
                         val amount = AtomicLong(origAmount.toLong())
@@ -165,23 +167,23 @@ object ScanChunkListener : Listener {
                             val absX = snapshot.x * 16 + x
                             val absZ = snapshot.z * 16 + z
                             val text =
-                                TextComponent(
-                                    "${ChatColor.GOLD}[${ChatColor.WHITE}${item.itemMeta?.displayName or item.type.name}${ChatColor.GOLD}]${ChatColor.YELLOW}x$amount ${ChatColor.GOLD}が以下の座標から見つかりました:",
-                                )
-                            text.hoverEvent = item.toHoverEvent()
+                                Component.empty()
+                                    .append(Component.text("[", NamedTextColor.GOLD))
+                                    .append(item.displayName())
+                                    .append(Component.text("]", NamedTextColor.GOLD))
+                                    .append(Component.text("x$amount ", NamedTextColor.GOLD))
+                                    .append(Component.text("が以下の座標から見つかりました:", NamedTextColor.GOLD))
                             val posText =
-                                TextComponent(
-                                    "  ${ChatColor.GREEN}X: ${ChatColor.GOLD}$absX, ${ChatColor.GREEN}Y: ${ChatColor.GOLD}$y, ${ChatColor.GREEN}Z: ${ChatColor.GOLD}$absZ",
-                                )
-                            posText.hoverEvent =
-                                HoverEvent(HoverEvent.Action.SHOW_TEXT, TextComponent.fromLegacyText("クリックでテレポート"))
-                            posText.clickEvent =
-                                ClickEvent(
-                                    ClickEvent.Action.RUN_COMMAND,
-                                    "/tppos $absX $y $absZ 0 0 ${snapshot.worldName}",
-                                )
-                            text.addExtra(posText)
-                            notify(sender, text)
+                                Component.empty()
+                                    .append(Component.text("X: ", NamedTextColor.GREEN))
+                                    .append(Component.text(absX, NamedTextColor.GOLD))
+                                    .append(Component.text(", Y: ", NamedTextColor.GREEN))
+                                    .append(Component.text(y, NamedTextColor.GOLD))
+                                    .append(Component.text(", Z: ", NamedTextColor.GREEN))
+                                    .append(Component.text(absZ, NamedTextColor.GOLD))
+                                    .hoverEvent(HoverEvent.showText(Component.text("クリックでテレポート")))
+                                    .clickEvent(ClickEvent.runCommand("/tppos $absX $y $absZ 0 0 ${snapshot.worldName}"))
+                            notify(sender, text, posText)
                         }
                     }
                 }
@@ -190,47 +192,46 @@ object ScanChunkListener : Listener {
     }
 
     fun checkChunk(
-        worldName: String,
-        chunkData: CompoundTag,
+        world: World,
+        root: CompoundTag,
         sender: CommandSender? = null,
         predicate: (item: ItemStack, amount: AtomicLong, location: Location) -> Boolean,
     ) {
-        val root = chunkData.getCompound("Level").get()
         root
-            .getList("TileEntities")
+            .getList("block_entities")
             .get()
             .filterIsInstance<CompoundTag>()
-            .forEach { tileEntity ->
-                val itemsListTag = tileEntity.getList("Items").get()
-                if (itemsListTag.isEmpty) return@forEach
+            .forEach { blockEntity ->
+                val itemsListTag = blockEntity.getList("Items").orElse(null)
+                if (itemsListTag?.isEmpty != false) return@forEach
                 val nmsItems = NonNullList.withSize(54, net.minecraft.world.item.ItemStack.EMPTY)
-                val valueOutput = TagValueOutput.createWrappingGlobal(ProblemReporter.DISCARDING, tileEntity)
-                ContainerHelper.saveAllItems(valueOutput, nmsItems)
-                val x = tileEntity.getIntOr("x", 0)
-                val y = tileEntity.getIntOr("y", 0)
-                val z = tileEntity.getIntOr("z", 0)
+                val valueInput = TagValueInput.create(ProblemReporter.DISCARDING, (world as CraftWorld).handle.registryAccess(), blockEntity)
+                ContainerHelper.loadAllItems(valueInput, nmsItems)
+                val x = blockEntity.getIntOr("x", 0)
+                val y = blockEntity.getIntOr("y", 0)
+                val z = blockEntity.getIntOr("z", 0)
                 val bukkitItems = nmsItems.map { CraftItemStack.asBukkitCopy(it) }
                 bukkitItems.check().forEach { (item, origAmount) ->
                     val amount = AtomicLong(origAmount.toLong())
-                    if (predicate(item, amount, Location(Bukkit.getWorld(worldName), x.toDouble(), y.toDouble(), z.toDouble()))) {
+                    if (predicate(item, amount, Location(world, x.toDouble(), y.toDouble(), z.toDouble()))) {
                         val text =
-                            TextComponent(
-                                "${ChatColor.GOLD}[${ChatColor.WHITE}${item.itemMeta?.displayName or item.type.name}${ChatColor.GOLD}]${ChatColor.YELLOW}x$amount ${ChatColor.GOLD}が以下の座標から見つかりました:",
-                            )
-                        text.hoverEvent = item.toHoverEvent()
+                            Component.empty()
+                                .append(Component.text("[", NamedTextColor.GOLD))
+                                .append(item.displayName())
+                                .append(Component.text("]", NamedTextColor.GOLD))
+                                .append(Component.text("x$amount ", NamedTextColor.GOLD))
+                                .append(Component.text("が以下の座標から見つかりました:", NamedTextColor.GOLD))
                         val posText =
-                            TextComponent(
-                                "  ${ChatColor.GREEN}X: ${ChatColor.GOLD}$x, ${ChatColor.GREEN}Y: ${ChatColor.GOLD}$y, ${ChatColor.GREEN}Z: ${ChatColor.GOLD}$z",
-                            )
-                        posText.hoverEvent =
-                            HoverEvent(HoverEvent.Action.SHOW_TEXT, TextComponent.fromLegacyText("クリックでテレポート"))
-                        posText.clickEvent =
-                            ClickEvent(
-                                ClickEvent.Action.RUN_COMMAND,
-                                "/tppos $x $y $z 0 0 $worldName",
-                            )
-                        text.addExtra(posText)
-                        notify(sender, text)
+                            Component.empty()
+                                .append(Component.text("X: ", NamedTextColor.GREEN))
+                                .append(Component.text(x, NamedTextColor.GOLD))
+                                .append(Component.text(", Y: ", NamedTextColor.GREEN))
+                                .append(Component.text(y, NamedTextColor.GOLD))
+                                .append(Component.text(", Z: ", NamedTextColor.GREEN))
+                                .append(Component.text(z, NamedTextColor.GOLD))
+                                .hoverEvent(HoverEvent.showText(Component.text("クリックでテレポート")))
+                                .clickEvent(ClickEvent.runCommand("/tppos $x $y $z 0 0 ${world.name}"))
+                        notify(sender, text, posText)
                     }
                 }
             }
@@ -238,18 +239,18 @@ object ScanChunkListener : Listener {
 
     private fun notify(
         sender: CommandSender? = null,
-        vararg components: TextComponent,
+        vararg components: Component,
     ) {
         if (sender == null) {
             Bukkit
                 .getOnlinePlayers()
                 .filter { it.hasPermission("itemfinder.notify") }
-                .forEach { p -> components.forEach { p.spigot().sendMessage(it) } }
-            components.forEach { Bukkit.getConsoleSender().spigot().sendMessage(it) }
+                .forEach { p -> components.forEach { p.sendMessage(it) } }
+            components.forEach { Bukkit.getConsoleSender().sendMessage(it) }
         } else {
             components.forEach {
-                sender.spigot().sendMessage(it)
-                Bukkit.getConsoleSender().spigot().sendMessage(it)
+                sender.sendMessage(it)
+                Bukkit.getConsoleSender().sendMessage(it)
             }
         }
     }
